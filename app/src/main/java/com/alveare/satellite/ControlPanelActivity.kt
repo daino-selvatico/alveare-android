@@ -84,7 +84,12 @@ class ControlPanelActivity : AppCompatActivity() {
         // LLM Slot
         binding.btnStartLlm.setOnClickListener {
             val model = binding.spModelLlm.selectedItem?.toString()
-            val device = binding.spDeviceLlm.selectedItem?.toString()
+            var device = binding.spDeviceLlm.selectedItem?.toString() ?: "gpu"
+            if (model?.contains("qwen", ignoreCase = true) == true && device.equals("npu", ignoreCase = true)) {
+                Toast.makeText(this, "Qwen non supporta NPU (nessun kernel xclbin). Avvio su GPU per evitare crash.", Toast.LENGTH_LONG).show()
+                binding.spDeviceLlm.setSelection(devices.indexOf("gpu").coerceAtLeast(0))
+                device = "gpu"
+            }
             controlSlot("llm", "start", model, device)
         }
         binding.btnStopLlm.setOnClickListener {
@@ -93,7 +98,11 @@ class ControlPanelActivity : AppCompatActivity() {
         binding.btnRestartLlm.setOnClickListener {
             controlSlot("llm", "stop") {
                 val model = binding.spModelLlm.selectedItem?.toString()
-                val device = binding.spDeviceLlm.selectedItem?.toString()
+                var device = binding.spDeviceLlm.selectedItem?.toString() ?: "gpu"
+                if (model?.contains("qwen", ignoreCase = true) == true && device.equals("npu", ignoreCase = true)) {
+                    binding.spDeviceLlm.setSelection(devices.indexOf("gpu").coerceAtLeast(0))
+                    device = "gpu"
+                }
                 controlSlot("llm", "start", model, device)
             }
         }
