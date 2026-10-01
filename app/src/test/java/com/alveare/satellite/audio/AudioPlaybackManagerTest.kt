@@ -280,4 +280,62 @@ class AudioPlaybackManagerTest {
 
         manager.release()
     }
+
+    @Test
+    fun testMultiSentenceStreamingTurnDoesNotDrainPrematurely() {
+        var activeSink: FakeAudioSink? = null
+        val drainLatch = CountDownLatch(1)
+        val drainCount = AtomicInteger(0)
+
+        val manager = AudioPlaybackManager(
+            sampleRate = 24000,
+            onPlaybackDrained = {
+                drainCount.incrementAndGet()
+                drainLatch.countDown()
+            },
+            sinkFactory = { rate ->
+                FakeAudioSink(rate).also { activeSink = it }
+            }
+        )
+        manager.start()
+
+        // Turn begins
+        manager.markTurnStarted()
+
+        // Chunk 1: 500 frames (1000 bytes)
+        manager.enqueueAudio(ByteArray(1000) { 1 })
+
+        val t0 = System.currentTimeMillis()
+        while ((activeSink?.writtenBytes?.size ?: 0) == 0 && System.currentTimeMillis() - t0 < 1000) {
+            Thread.sleep(10)
+        }
+        assertTrue("Chunk 1 written", (activeSink?.writtenBytes?.size ?: 0) > 0)
+
+        // Chunk 1 plays out on speaker
+        activeSink!!.headPositionValue = 500
+        Thread.sleep(100)
+
+        // Should NOT have drained because turn is not complete!
+        assertEquals("Should NOT drain between streaming sentences of same turn", 0, drainCount.get())
+
+        // Chunk 2: 500 frames (1000 bytes) arrives 100ms later
+        val prevWritten = activeSink!!.writtenBytes.size
+        manager.enqueueAudio(ByteArray(1000) { 2 })
+
+        val t1 = System.currentTimeMillis()
+        while (activeSink!!.writtenBytes.size == prevWritten && System.currentTimeMillis() - t1 < 1000) {
+            Thread.sleep(10)
+        }
+        assertTrue("Chunk 2 written", activeSink!!.writtenBytes.size > prevWritten)
+
+        // Server signals turn is complete
+        manager.markTurnComplete()
+
+        // Chunk 2 plays out on speaker
+        activeSink!!.headPositionValue = 1000
+        assertTrue("Should drain cleanly after final chunk finishes and turn is marked complete", drainLatch.await(2, TimeUnit.SECONDS))
+        assertEquals(1, drainCount.get())
+
+        manager.release()
+    }
 }

@@ -36,14 +36,32 @@ class AudioPlaybackManager(
     private var totalFramesWritten: Long = 0
 
     @Volatile
+    private var baseHeadPosition: Long = 0
+
+    @Volatile
     var isPlaying: Boolean = false
         private set
+
+    @Volatile
+    var isTurnComplete: Boolean = true
+
+    @Volatile
+    private var idleSinceTimestamp: Long = 0L
 
     val hasPendingAudio: Boolean
         get() = isPlaying || !audioQueue.isEmpty()
 
     init {
         initSink(sampleRate)
+    }
+
+    fun markTurnStarted() {
+        isTurnComplete = false
+        idleSinceTimestamp = 0L
+    }
+
+    fun markTurnComplete() {
+        isTurnComplete = true
     }
 
     @Synchronized
@@ -63,7 +81,10 @@ class AudioPlaybackManager(
         } catch (ignored: Exception) {}
 
         audioSink = sinkFactory(rate)
+        baseHeadPosition = (audioSink?.playbackHeadPosition?.toLong() ?: 0L) and 0xFFFFFFFFL
         totalFramesWritten = 0
+        isTurnComplete = true
+        idleSinceTimestamp = 0L
     }
 
     fun start() {
@@ -78,6 +99,7 @@ class AudioPlaybackManager(
                     val currentGen = playbackGeneration.get()
 
                     if (item != null) {
+                        idleSinceTimestamp = 0L
                         // Discard chunks from a previous generation (e.g. before flush)
                         if (item.generation != currentGen) {
                             continue
@@ -119,9 +141,25 @@ class AudioPlaybackManager(
                     } else if (wasPlaying && audioQueue.isEmpty()) {
                         // Check if speaker has finished playing buffered frames
                         val sink = audioSink
-                        val rawHead = sink?.playbackHeadPosition ?: 0
-                        val head = rawHead.toLong() and 0xFFFFFFFFL
-                        if (head >= totalFramesWritten) {
+                        val rawHead = (sink?.playbackHeadPosition?.toLong() ?: 0L) and 0xFFFFFFFFL
+                        val relativeHead = (rawHead - baseHeadPosition) and 0xFFFFFFFFL
+
+                        val hasCompletedFrames = relativeHead >= totalFramesWritten
+                        val now = System.currentTimeMillis()
+
+                        if (hasCompletedFrames) {
+                            if (idleSinceTimestamp == 0L) {
+                                idleSinceTimestamp = now
+                            }
+                        } else {
+                            idleSinceTimestamp = 0L
+                        }
+
+                        // Drain when turn is marked complete OR safety timeout of 2500ms elapsed
+                        val shouldDrain = (isTurnComplete && hasCompletedFrames) ||
+                                (idleSinceTimestamp > 0L && now - idleSinceTimestamp > 2500L)
+
+                        if (shouldDrain) {
                             wasPlaying = false
                             isPlaying = false
                             try {
@@ -130,8 +168,11 @@ class AudioPlaybackManager(
                             } catch (e: Exception) {
                                 Log.e(TAG, "AudioSink pause error: ${e.message}", e)
                             }
-                            // Reset totalFramesWritten to 0 so subsequent responses drain cleanly!
+                            // Reset relative base head and frames written for next turn
+                            baseHeadPosition = (sink?.playbackHeadPosition?.toLong() ?: 0L) and 0xFFFFFFFFL
                             totalFramesWritten = 0L
+                            isTurnComplete = true
+                            idleSinceTimestamp = 0L
                             onPlaybackStateChanged(false)
                             onPlaybackDrained()
                         }
@@ -188,12 +229,15 @@ class AudioPlaybackManager(
     fun stopAndFlush() {
         playbackGeneration.incrementAndGet()
         audioQueue.clear()
-        totalFramesWritten = 0
         isPlaying = false
+        isTurnComplete = true
+        idleSinceTimestamp = 0L
         try {
             audioSink?.pause()
             audioSink?.flush()
         } catch (ignored: Exception) {}
+        baseHeadPosition = (audioSink?.playbackHeadPosition?.toLong() ?: 0L) and 0xFFFFFFFFL
+        totalFramesWritten = 0L
         onPlaybackStateChanged(false)
     }
 
@@ -209,5 +253,7 @@ class AudioPlaybackManager(
         } catch (ignored: Exception) {}
         audioSink = null
         isPlaying = false
+        isTurnComplete = true
+        idleSinceTimestamp = 0L
     }
 }

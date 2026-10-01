@@ -33,7 +33,7 @@ class ControlPanelActivity : AppCompatActivity() {
     private lateinit var httpClient: OkHttpClient
     private val gson = Gson()
 
-    private val llmModels = listOf("gemma4-e4b", "gemma4", "qwen3.8-27b", "llama")
+    private val llmModels = listOf("gemma4-e4b", "gemma4", "qwen3.8-27b", "qwen2.5-coder-14b", "qwen3.5-9b", "qwen3.6-27b", "llama")
     private val sttModels = listOf("openai/whisper-large-v3-turbo", "openai/whisper-base")
     private val ttsModels = listOf("hexgrad/Kokoro-82M", "Audio8/Audio8-TTS-Preview-0.1b", "Audio8/Audio8-TTS-Preview-0.6b")
     private val devices = listOf("gpu", "npu", "cpu")

@@ -424,12 +424,16 @@ class MainActivity : AppCompatActivity(), AlveareSatelliteService.ServiceListene
                 binding.btnMic.backgroundTintList = ContextCompat.getColorStateList(this, R.color.primary)
             }
             SatelliteState.SPEAKING -> {
+                chatAdapter.setAssistantPlaying(true)
                 binding.visualizerView.setState(VisualizerView.State.SPEAKING)
                 binding.tvStateLabel.text = getString(R.string.status_speaking)
                 binding.tvStateLabel.setTextColor(ContextCompat.getColor(this, R.color.accent_purple))
                 binding.btnInterrupt.visibility = View.VISIBLE
                 binding.btnMic.backgroundTintList = ContextCompat.getColorStateList(this, R.color.primary)
             }
+        }
+        if (state != SatelliteState.SPEAKING) {
+            chatAdapter.setAssistantPlaying(false)
         }
     }
 
@@ -518,7 +522,24 @@ class MainActivity : AppCompatActivity(), AlveareSatelliteService.ServiceListene
     override fun onAssistantSentence(sentence: String) {
         runOnUiThread {
             binding.layoutEmptyChat.visibility = View.GONE
+            chatAdapter.appendAssistantSentence(sentence)
             conditionalScrollToBottom()
+        }
+    }
+
+    override fun onTtft(ttftMs: Float) {
+        runOnUiThread {
+            chatAdapter.updateAssistantMetrics(ttftMs = ttftMs)
+            if (ttftMs > 0) {
+                binding.badgeLatency.visibility = View.VISIBLE
+                binding.badgeLatency.text = "⚡ TTFT: ${ttftMs.toInt()} ms"
+            }
+        }
+    }
+
+    override fun onTtfa(ttfaMs: Float) {
+        runOnUiThread {
+            chatAdapter.updateAssistantMetrics(ttfaMs = ttfaMs)
         }
     }
 

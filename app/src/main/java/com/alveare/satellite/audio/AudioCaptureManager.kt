@@ -46,7 +46,8 @@ class AudioCaptureManager(
     // Adaptive client VAD parameters for Assistant mode cutoff
     private var speechFramesCount = 0
     private var silenceFramesCount = 0
-    var speechThresholdRms = 110.0f
+    var speechThresholdRms = 55.0f
+    private var ambientNoiseRms = 25.0f
     private val silenceFramesNeeded = 35 // ~1400ms natural pause tolerance at 40ms frames
     private var hasDetectedSpeech = false
     private var streamStartTimestamp = 0L
@@ -194,8 +195,12 @@ class AudioCaptureManager(
                         // Client-side silence cutoff for Assistant mode
                         if (!isContinuousMode) {
                             val nowMs = System.currentTimeMillis()
+                            val effectiveThreshold = maxOf(speechThresholdRms, ambientNoiseRms * 2.2f).coerceIn(35.0f, 150.0f)
+
                             if (!hasDetectedSpeech) {
-                                if (rms >= speechThresholdRms) {
+                                ambientNoiseRms = (ambientNoiseRms * 0.95f) + (rms * 0.05f)
+
+                                if (rms >= effectiveThreshold) {
                                     speechFramesCount++
                                     if (speechFramesCount >= 6) { // Spoke at least ~240ms
                                         hasDetectedSpeech = true
@@ -214,7 +219,7 @@ class AudioCaptureManager(
                                 }
                             } else {
                                 // User has started speaking: count silence frames to detect natural turn completion
-                                if (rms >= speechThresholdRms) {
+                                if (rms >= effectiveThreshold * 0.85f) {
                                     silenceFramesCount = 0
                                 } else {
                                     silenceFramesCount++
@@ -232,6 +237,7 @@ class AudioCaptureManager(
                         silenceFramesCount = 0
                         speechFramesCount = 0
                         hasDetectedSpeech = false
+                        ambientNoiseRms = 25.0f
                         onWakeWordAudioChunk(byteBuffer, bytesLen)
                     }
                 }
