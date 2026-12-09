@@ -96,10 +96,12 @@ class AudioPlaybackManagerTest {
 
         // --- Second Response: 500 frames (1000 bytes) ---
         val response2Data = ByteArray(1000) { 2 }
+        // Contare i chunk PRIMA di accodare: il thread di riproduzione può scrivere
+        // subito, e contando dopo il ciclo aspetterebbe un chunk già arrivato.
+        val prevWrittenCount = activeSink!!.writtenBytes.size
         manager.enqueueAudio(response2Data)
 
         val t1 = System.currentTimeMillis()
-        val prevWrittenCount = activeSink!!.writtenBytes.size
         while (activeSink!!.writtenBytes.size == prevWrittenCount && System.currentTimeMillis() - t1 < 1000) {
             Thread.sleep(10)
         }
