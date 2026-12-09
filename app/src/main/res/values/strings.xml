@@ -61,7 +61,7 @@
     <string name="settings_context_turns">Memoria di Contesto Alveare (turni)</string>
 
     <!-- Control Panel -->
-    <string name="action_control_panel">Pannello di Controllo Alveare</string>
+    <string name="action_control_panel">Torna ad Alveare</string>
     <string name="control_panel_title">Control Panel Alveare</string>
     <string name="control_panel_slots">Slot di Esecuzione Neurale</string>
     <string name="control_panel_telemetry">Telemetria Hardware</string>

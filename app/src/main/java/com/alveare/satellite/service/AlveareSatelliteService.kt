@@ -351,7 +351,8 @@ class AlveareSatelliteService : Service(), AlveareLiveWebSocket.LiveWebSocketLis
 
         webSocket = AlveareLiveWebSocket(
             serverUrl = prefs.serverUrl,
-            trustSelfSignedSsl = prefs.trustSelfSignedSsl,
+            pinnedFingerprint = prefs.pinnedFingerprint,
+            token = prefs.token,
             roomName = prefs.roomName,
             autoReconnect = true,
             listener = this

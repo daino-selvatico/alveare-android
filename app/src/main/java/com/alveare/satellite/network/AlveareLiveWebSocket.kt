@@ -19,7 +19,8 @@ import javax.net.ssl.X509TrustManager
 
 class AlveareLiveWebSocket(
     private val serverUrl: String,
-    private val trustSelfSignedSsl: Boolean = false,
+    private val pinnedFingerprint: String? = null,
+    private val token: String? = null,
     private val roomName: String = "Salotto",
     private val autoReconnect: Boolean = true,
     private val listener: LiveWebSocketListener
@@ -48,7 +49,7 @@ class AlveareLiveWebSocket(
 
         fun testServerStatus(
             serverUrl: String,
-            trustSelfSignedSsl: Boolean,
+            pinnedFingerprint: String?,
             callback: (success: Boolean, message: String) -> Unit
         ) {
             Thread {
@@ -60,9 +61,7 @@ class AlveareLiveWebSocket(
                         .connectTimeout(5, TimeUnit.SECONDS)
                         .readTimeout(5, TimeUnit.SECONDS)
 
-                    if (trustSelfSignedSsl) {
-                        applyInsecureTrustManager(builder)
-                    }
+                    if (pinnedFingerprint != null) applyPinnedTrust(builder, pinnedFingerprint)
 
                     val client = builder.build()
                     val req = Request.Builder().url(statusUrl).build()
@@ -93,27 +92,12 @@ class AlveareLiveWebSocket(
             }.start()
         }
 
-        private fun applyInsecureTrustManager(builder: OkHttpClient.Builder) {
-            try {
-                val trustAllCerts = arrayOf<TrustManager>(object : X509TrustManager {
-                    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-                    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-                    override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
-                })
-
-                val sslContext = SSLContext.getInstance("TLS")
-                sslContext.init(null, trustAllCerts, SecureRandom())
-                builder.sslSocketFactory(sslContext.socketFactory, trustAllCerts[0] as X509TrustManager)
-                builder.hostnameVerifier { _, _ -> true }
-
-                val allTls = ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
-                    .allEnabledTlsVersions()
-                    .allEnabledCipherSuites()
-                    .build()
-                builder.connectionSpecs(listOf(allTls, ConnectionSpec.CLEARTEXT))
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to apply insecure trust manager: ${e.message}", e)
-            }
+        /** Solo il certificato del PC abbinato (impronta dal QR), al posto del vecchio "fidati di tutto". */
+        internal fun applyPinnedTrust(builder: OkHttpClient.Builder, fingerprint: String) {
+            val tm = com.alveare.satellite.pairing.CertPin.PinnedTrustManager(fingerprint)
+            val ctx = SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(tm), SecureRandom()) }
+            builder.sslSocketFactory(ctx.socketFactory, tm)
+            builder.hostnameVerifier { _, _ -> true }
         }
 
         fun buildRegisterMessage(roomName: String): String {
@@ -160,10 +144,7 @@ class AlveareLiveWebSocket(
             .pingInterval(10, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false) // Managed via our explicit exponential backoff
 
-        if (trustSelfSignedSsl) {
-            Log.w(TAG, "Explicit TLS bypass enabled for self-signed development server at $serverUrl")
-            applyInsecureTrustManager(builder)
-        }
+        if (pinnedFingerprint != null) applyPinnedTrust(builder, pinnedFingerprint)
 
         client = builder.build()
     }
@@ -177,6 +158,7 @@ class AlveareLiveWebSocket(
         try {
             val request = Request.Builder()
                 .url(serverUrl)
+                .apply { token?.let { header("Authorization", "Bearer $it") } }
                 .build()
 
             webSocket = client.newWebSocket(request, object : WebSocketListener() {
