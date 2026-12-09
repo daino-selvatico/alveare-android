@@ -16,7 +16,12 @@ import javax.net.ssl.X509TrustManager
 
 class AlveareLiveWebSocketTest {
 
+    /**
+     * Queste prove aprono una sessione Live sul server vero, che accende LLM e TTS: partono solo su richiesta
+     * (`ALVEARE_LIVE_TESTS=1`, più `ALVEARE_CERT_FP` con l'impronta del certificato per il pinning).
+     */
     private fun isServerReachable(host: String = "192.168.132.197", port: Int = 8443): Boolean {
+        if (System.getenv("ALVEARE_LIVE_TESTS") != "1") return false
         return try {
             val socket = java.net.Socket()
             socket.connect(java.net.InetSocketAddress(host, port), 1000)
@@ -131,7 +136,7 @@ class AlveareLiveWebSocketTest {
 
         val ws = AlveareLiveWebSocket(
             serverUrl = "wss://192.168.132.197:8443/ws/live",
-            trustSelfSignedSsl = true,
+            pinnedFingerprint = System.getenv("ALVEARE_CERT_FP"),
             autoReconnect = false,
             listener = listener
         )
@@ -165,7 +170,6 @@ class AlveareLiveWebSocketTest {
 
         val ws = AlveareLiveWebSocket(
             serverUrl = "ws://127.0.0.1:54321/ws/live",
-            trustSelfSignedSsl = false,
             autoReconnect = false,
             listener = listener
         )

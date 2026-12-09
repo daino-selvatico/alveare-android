@@ -96,10 +96,12 @@ class AudioPlaybackManagerTest {
 
         // --- Second Response: 500 frames (1000 bytes) ---
         val response2Data = ByteArray(1000) { 2 }
+        // Contare i chunk PRIMA di accodare: il thread di riproduzione può scrivere
+        // subito, e contando dopo il ciclo aspetterebbe un chunk già arrivato.
+        val prevWrittenCount = activeSink!!.writtenBytes.size
         manager.enqueueAudio(response2Data)
 
         val t1 = System.currentTimeMillis()
-        val prevWrittenCount = activeSink!!.writtenBytes.size
         while (activeSink!!.writtenBytes.size == prevWrittenCount && System.currentTimeMillis() - t1 < 1000) {
             Thread.sleep(10)
         }
@@ -277,6 +279,64 @@ class AudioPlaybackManagerTest {
         // Int wrapping: simulate position as unsigned int
         activeSink!!.headPositionValue = 1000
         assertTrue("Drain should complete with accurate unsigned head comparison", drainLatch.await(2, TimeUnit.SECONDS))
+
+        manager.release()
+    }
+
+    @Test
+    fun testMultiSentenceStreamingTurnDoesNotDrainPrematurely() {
+        var activeSink: FakeAudioSink? = null
+        val drainLatch = CountDownLatch(1)
+        val drainCount = AtomicInteger(0)
+
+        val manager = AudioPlaybackManager(
+            sampleRate = 24000,
+            onPlaybackDrained = {
+                drainCount.incrementAndGet()
+                drainLatch.countDown()
+            },
+            sinkFactory = { rate ->
+                FakeAudioSink(rate).also { activeSink = it }
+            }
+        )
+        manager.start()
+
+        // Turn begins
+        manager.markTurnStarted()
+
+        // Chunk 1: 500 frames (1000 bytes)
+        manager.enqueueAudio(ByteArray(1000) { 1 })
+
+        val t0 = System.currentTimeMillis()
+        while ((activeSink?.writtenBytes?.size ?: 0) == 0 && System.currentTimeMillis() - t0 < 1000) {
+            Thread.sleep(10)
+        }
+        assertTrue("Chunk 1 written", (activeSink?.writtenBytes?.size ?: 0) > 0)
+
+        // Chunk 1 plays out on speaker
+        activeSink!!.headPositionValue = 500
+        Thread.sleep(100)
+
+        // Should NOT have drained because turn is not complete!
+        assertEquals("Should NOT drain between streaming sentences of same turn", 0, drainCount.get())
+
+        // Chunk 2: 500 frames (1000 bytes) arrives 100ms later
+        val prevWritten = activeSink!!.writtenBytes.size
+        manager.enqueueAudio(ByteArray(1000) { 2 })
+
+        val t1 = System.currentTimeMillis()
+        while (activeSink!!.writtenBytes.size == prevWritten && System.currentTimeMillis() - t1 < 1000) {
+            Thread.sleep(10)
+        }
+        assertTrue("Chunk 2 written", activeSink!!.writtenBytes.size > prevWritten)
+
+        // Server signals turn is complete
+        manager.markTurnComplete()
+
+        // Chunk 2 plays out on speaker
+        activeSink!!.headPositionValue = 1000
+        assertTrue("Should drain cleanly after final chunk finishes and turn is marked complete", drainLatch.await(2, TimeUnit.SECONDS))
+        assertEquals(1, drainCount.get())
 
         manager.release()
     }

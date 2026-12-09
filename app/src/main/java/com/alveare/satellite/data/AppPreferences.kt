@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 
 class AppPreferences(context: Context) {
+    private val pairing = com.alveare.satellite.pairing.PairingStore(context)
     private val prefs: SharedPreferences =
         context.getSharedPreferences("alveare_satellite_prefs", Context.MODE_PRIVATE)
 
@@ -122,6 +123,8 @@ class AppPreferences(context: Context) {
 
     var serverUrl: String
         get() {
+            // Col telefono abbinato (fase 4) l'indirizzo viene dall'abbinamento, non dalle impostazioni.
+            pairing.liveUrl()?.let { return it }
             val saved = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL
             return normalizeServerUrl(saved)
         }
@@ -134,9 +137,13 @@ class AppPreferences(context: Context) {
         get() = prefs.getString(KEY_ROOM_NAME, DEFAULT_ROOM_NAME) ?: DEFAULT_ROOM_NAME
         set(value) = prefs.edit().putString(KEY_ROOM_NAME, value).apply()
 
-    var trustSelfSignedSsl: Boolean
-        get() = prefs.getBoolean(KEY_TRUST_SSL, true)
-        set(value) = prefs.edit().putBoolean(KEY_TRUST_SSL, value).apply()
+    /** Impronta del certificato del PC abbinato: l'unico certificato autofirmato accettato. */
+    val pinnedFingerprint: String? get() = pairing.get()?.fingerprint
+
+    /** Token del telefono, ottenuto con l'abbinamento. */
+    val token: String? get() = pairing.get()?.token
+
+    val isPaired: Boolean get() = pairing.get() != null
 
     var ttsMode: String
         get() = prefs.getString(KEY_TTS_MODE, MODE_SERVER) ?: MODE_SERVER

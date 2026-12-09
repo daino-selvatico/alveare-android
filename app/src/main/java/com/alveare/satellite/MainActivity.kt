@@ -169,9 +169,11 @@ class MainActivity : AppCompatActivity(), AlveareSatelliteService.ServiceListene
         }
 
         // 6. Settings & Control Panel Buttons
+        // Il vecchio pannello nativo è sostituito dalla web UI (fase 4): il pulsante riporta lì.
         binding.btnControlPanel.setOnClickListener {
-            val intent = Intent(this, ControlPanelActivity::class.java)
-            startActivity(intent)
+            startActivity(Intent(this, com.alveare.satellite.web.WebActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            finish()
         }
 
         binding.btnSettings.setOnClickListener {
@@ -327,12 +329,8 @@ class MainActivity : AppCompatActivity(), AlveareSatelliteService.ServiceListene
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == PERMISSION_REQ_CODE) {
-            var micGranted = false
-            for (i in permissions.indices) {
-                if (permissions[i] == Manifest.permission.RECORD_AUDIO && grantResults[i] == PackageManager.PERMISSION_GRANTED) {
-                    micGranted = true
-                }
-            }
+            // Il microfono può essere già stato concesso (per esempio dalla web UI): qui si chiedevano solo le notifiche.
+            val micGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             if (micGranted) {
                 startAndBindService()
             } else {
@@ -424,12 +422,16 @@ class MainActivity : AppCompatActivity(), AlveareSatelliteService.ServiceListene
                 binding.btnMic.backgroundTintList = ContextCompat.getColorStateList(this, R.color.primary)
             }
             SatelliteState.SPEAKING -> {
+                chatAdapter.setAssistantPlaying(true)
                 binding.visualizerView.setState(VisualizerView.State.SPEAKING)
                 binding.tvStateLabel.text = getString(R.string.status_speaking)
                 binding.tvStateLabel.setTextColor(ContextCompat.getColor(this, R.color.accent_purple))
                 binding.btnInterrupt.visibility = View.VISIBLE
                 binding.btnMic.backgroundTintList = ContextCompat.getColorStateList(this, R.color.primary)
             }
+        }
+        if (state != SatelliteState.SPEAKING) {
+            chatAdapter.setAssistantPlaying(false)
         }
     }
 
@@ -518,7 +520,24 @@ class MainActivity : AppCompatActivity(), AlveareSatelliteService.ServiceListene
     override fun onAssistantSentence(sentence: String) {
         runOnUiThread {
             binding.layoutEmptyChat.visibility = View.GONE
+            chatAdapter.appendAssistantSentence(sentence)
             conditionalScrollToBottom()
+        }
+    }
+
+    override fun onTtft(ttftMs: Float) {
+        runOnUiThread {
+            chatAdapter.updateAssistantMetrics(ttftMs = ttftMs)
+            if (ttftMs > 0) {
+                binding.badgeLatency.visibility = View.VISIBLE
+                binding.badgeLatency.text = "⚡ TTFT: ${ttftMs.toInt()} ms"
+            }
+        }
+    }
+
+    override fun onTtfa(ttfaMs: Float) {
+        runOnUiThread {
+            chatAdapter.updateAssistantMetrics(ttfaMs = ttfaMs)
         }
     }
 
@@ -604,12 +623,10 @@ class MainActivity : AppCompatActivity(), AlveareSatelliteService.ServiceListene
         // Initial values
         etRoomName.setText(prefs.roomName)
         etServerUrl.setText(prefs.serverUrl)
-        switchTrustSsl.isChecked = prefs.trustSelfSignedSsl
-        tvTlsWarning.visibility = if (prefs.trustSelfSignedSsl) View.VISIBLE else View.GONE
-
-        switchTrustSsl.setOnCheckedChangeListener { _, isChecked ->
-            tvTlsWarning.visibility = if (isChecked) View.VISIBLE else View.GONE
-        }
+        // Il certificato si verifica col pinning dell'abbinamento: niente più "accetta certificati autofirmati".
+        switchTrustSsl.visibility = View.GONE
+        tvTlsWarning.visibility = View.GONE
+        if (prefs.isPaired) etServerUrl.isEnabled = false
 
         // Test Connection
         btnTestConnection.setOnClickListener {
@@ -619,7 +636,7 @@ class MainActivity : AppCompatActivity(), AlveareSatelliteService.ServiceListene
             tvTestResult.setTextColor(Color.parseColor("#F59E0B"))
 
             Thread {
-                val res = testServerDiagnostic(urlToCheck, switchTrustSsl.isChecked)
+                val res = testServerDiagnostic(urlToCheck, prefs.pinnedFingerprint)
                 runOnUiThread {
                     if (res.first) {
                         tvTestResult.text = "✓ Connessione riuscita (${res.second})\n${res.third}"
@@ -794,8 +811,7 @@ class MainActivity : AppCompatActivity(), AlveareSatelliteService.ServiceListene
         // Save Button
         btnSave.setOnClickListener {
             prefs.roomName = etRoomName.text.toString().trim()
-            prefs.serverUrl = etServerUrl.text.toString().trim()
-            prefs.trustSelfSignedSsl = switchTrustSsl.isChecked
+            if (!prefs.isPaired) prefs.serverUrl = etServerUrl.text.toString().trim()
 
             val newMode = if (rbListenLive.isChecked) SatelliteMode.LIVE else SatelliteMode.ASSISTANT
             switchMode(newMode)
@@ -832,7 +848,7 @@ class MainActivity : AppCompatActivity(), AlveareSatelliteService.ServiceListene
         dialog.show()
     }
 
-    private fun testServerDiagnostic(wsUrl: String, trustSsl: Boolean): Triple<Boolean, String, String> {
+    private fun testServerDiagnostic(wsUrl: String, pinnedFingerprint: String?): Triple<Boolean, String, String> {
         val httpUrl = AppPreferences.getBaseHttpUrl(wsUrl) + "/api/status"
         val t0 = System.currentTimeMillis()
 
@@ -841,16 +857,8 @@ class MainActivity : AppCompatActivity(), AlveareSatelliteService.ServiceListene
                 .connectTimeout(5, TimeUnit.SECONDS)
                 .readTimeout(5, TimeUnit.SECONDS)
 
-            if (trustSsl && httpUrl.startsWith("https://")) {
-                val trustAllCerts = arrayOf<javax.net.ssl.TrustManager>(object : javax.net.ssl.X509TrustManager {
-                    override fun checkClientTrusted(chain: Array<out java.security.cert.X509Certificate>?, authType: String?) {}
-                    override fun checkServerTrusted(chain: Array<out java.security.cert.X509Certificate>?, authType: String?) {}
-                    override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = arrayOf()
-                })
-                val sslContext = javax.net.ssl.SSLContext.getInstance("TLS")
-                sslContext.init(null, trustAllCerts, java.security.SecureRandom())
-                builder.sslSocketFactory(sslContext.socketFactory, trustAllCerts[0] as javax.net.ssl.X509TrustManager)
-                builder.hostnameVerifier { _, _ -> true }
+            if (pinnedFingerprint != null && httpUrl.startsWith("https://")) {
+                com.alveare.satellite.network.AlveareLiveWebSocket.applyPinnedTrust(builder, pinnedFingerprint)
             }
 
             val client = builder.build()

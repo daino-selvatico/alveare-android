@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Il certificato autofirmato di alveare non passa dalle autorità: lo verifica il pinning (pairing/CertPin.kt).
+     Niente traffico in chiaro e niente certificati installati dall'utente. -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
-            <certificates src="user" />
         </trust-anchors>
     </base-config>
 </network-security-config>

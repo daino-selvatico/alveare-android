@@ -56,6 +56,8 @@ class AlveareSatelliteService : Service(), AlveareLiveWebSocket.LiveWebSocketLis
         fun onTurnCompleted(turnId: Int, fullText: String?)
         fun onMemoryCleared(message: String)
         fun onError(error: String)
+        fun onTtft(ttftMs: Float) {}
+        fun onTtfa(ttfaMs: Float) {}
     }
 
     inner class LocalBinder : Binder() {
@@ -208,6 +210,7 @@ class AlveareSatelliteService : Service(), AlveareLiveWebSocket.LiveWebSocketLis
 
         captureManager?.muteFor(500)
         SoundEffects.playWakeChime()
+        playbackManager?.markTurnStarted()
         stateMachine.onWakeWordTriggered()
         captureManager?.startStreaming()
 
@@ -236,6 +239,7 @@ class AlveareSatelliteService : Service(), AlveareLiveWebSocket.LiveWebSocketLis
             SatelliteState.IDLE_WAITING_ACTIVATION, SatelliteState.LIVE_IDLE_STREAMING -> {
                 captureManager?.muteFor(450)
                 SoundEffects.playWakeChime()
+                playbackManager?.markTurnStarted()
                 stateMachine.onTapToTalkTriggered()
                 captureManager?.startStreaming()
             }
@@ -347,7 +351,8 @@ class AlveareSatelliteService : Service(), AlveareLiveWebSocket.LiveWebSocketLis
 
         webSocket = AlveareLiveWebSocket(
             serverUrl = prefs.serverUrl,
-            trustSelfSignedSsl = prefs.trustSelfSignedSsl,
+            pinnedFingerprint = prefs.pinnedFingerprint,
+            token = prefs.token,
             roomName = prefs.roomName,
             autoReconnect = true,
             listener = this
@@ -563,14 +568,26 @@ class AlveareSatelliteService : Service(), AlveareLiveWebSocket.LiveWebSocketLis
     }
 
     override fun onVadSpeechStart() {
+        playbackManager?.markTurnStarted()
         stateMachine.onVadSpeechStart()
     }
 
     override fun onVadSpeechEnd() {
+        if (stateMachine.mode == SatelliteMode.ASSISTANT && stateMachine.currentState == SatelliteState.LISTENING) {
+            captureManager?.stopStreaming()
+            captureManager?.muteFor(300)
+            SoundEffects.playProcessingChime()
+        }
         stateMachine.onVadSpeechEnd()
     }
 
-    override fun onTtft(ttftMs: Float) {}
+    override fun onTtft(ttftMs: Float) {
+        notifyListener { it.onTtft(ttftMs) }
+    }
+
+    override fun onTtfa(ttfaMs: Float) {
+        notifyListener { it.onTtfa(ttfaMs) }
+    }
 
     override fun onUserTranscript(text: String, latencyMs: Float) {
         notifyListener { it.onUserTranscript(text, latencyMs) }
@@ -605,6 +622,8 @@ class AlveareSatelliteService : Service(), AlveareLiveWebSocket.LiveWebSocketLis
         notifyListener { it.onTurnCompleted(turnId, fullText) }
         if (prefs.ttsMode == AppPreferences.MODE_DEVICE) {
             nativeTts?.markGenerationDone()
+        } else {
+            playbackManager?.markTurnComplete()
         }
         stateMachine.onServerTurnCompleted()
         checkPendingConfig()

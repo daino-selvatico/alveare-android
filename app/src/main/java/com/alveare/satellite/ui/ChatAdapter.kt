@@ -96,6 +96,29 @@ class ChatAdapter(
         }
     }
 
+    fun appendAssistantSentence(sentence: String) {
+        val clean = sentence.trim()
+        if (clean.isBlank()) return
+
+        if (messages.isEmpty()) {
+            addMessage(ChatMessage(sender = "assistant", text = clean, isStreaming = true))
+            return
+        }
+
+        val lastIndex = messages.indexOfLast { it.sender == "assistant" }
+        if (lastIndex != -1 && messages[lastIndex].isStreaming) {
+            val last = messages[lastIndex]
+            if (last.text == "Sto pensando..." || last.text == "In ascolto...") {
+                last.text = clean
+            } else {
+                last.text = "${last.text.trimEnd()} $clean"
+            }
+            notifyItemChanged(lastIndex)
+        } else {
+            addMessage(ChatMessage(sender = "assistant", text = clean, isStreaming = true))
+        }
+    }
+
     fun updateAssistantMetrics(ttftMs: Float = 0f, ttfaMs: Float = 0f) {
         val lastIndex = messages.indexOfLast { it.sender == "assistant" }
         if (lastIndex != -1) {

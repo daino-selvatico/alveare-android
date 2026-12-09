@@ -1,4 +1,23 @@
-# Alveare Android Voice Satellite (v0.1.0-alpha.1)
+# Alveare per Android (1.0.0-alpha.1)
+
+Dalla 1.0 l'app è la web UI di alveare servita dal PC, dentro una WebView. Il codice nativo resta solo dove serve:
+
+- **Abbinamento**: al primo avvio si inquadra il QR di *Impostazioni → Abbina un dispositivo* (o se ne incolla il link).
+  Il QR porta indirizzo, codice e impronta SHA-256 del certificato; l'app si fida **solo** di quel certificato
+  (pinning, `pairing/CertPin.kt`) e ottiene un token personale. Niente più "accetta qualsiasi certificato".
+- **Ponte `window.AlveareNative`** (`web/NativeBridge.kt`): token, salvataggio file in Download, apertura
+  dell'assistente vocale, "dimentica questo PC". Risponde solo alle pagine del PC abbinato.
+- **Assistente vocale** (parola di attivazione, ascolto in background): la schermata nativa di prima, che ora usa
+  l'abbinamento per indirizzo, certificato e token. Si apre da *Impostazioni → Questo telefono*.
+
+Se il certificato del PC cambia, l'app lo dice e chiede un nuovo abbinamento.
+
+Le prove che si collegano al server vero (`AlveareLiveWebSocketTest`) aprono una sessione Live, che accende LLM e TTS:
+partono solo con `ALVEARE_LIVE_TESTS=1 ALVEARE_CERT_FP=<impronta>`.
+
+---
+
+## Storico: satellite vocale (v0.1.0-alpha.1)
 
 Native, lightweight Android companion satellite for [**Alveare 3.0**](https://github.com/daino-selvatico/alveare) smart home & voice intelligence.
 Designed specifically to repurpose Android devices (compatible down to Android 7.0 Nougat / **minSdk 24**) as dedicated ambient smart speakers and voice interfaces.
